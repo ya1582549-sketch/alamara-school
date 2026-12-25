@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import Icon from './icons.jsx';
 
 export function Spinner({ size = 28 }) {
@@ -45,8 +46,8 @@ export function Badge({ tone = 'neutral', children }) {
   return <span className={`badge badge-${tone}`}>{children}</span>;
 }
 
-export function StatCard({ label, value, icon, hint, tone }) {
-  return (
+export function StatCard({ label, value, icon, hint, tone, to }) {
+  const inner = (
     <div className="stat">
       <div className="stat-top">
         <span className="stat-label">{label}</span>
@@ -60,6 +61,7 @@ export function StatCard({ label, value, icon, hint, tone }) {
       {hint && <div className="stat-hint">{hint}</div>}
     </div>
   );
+  return to ? <Link to={to} className="stat-link">{inner}</Link> : inner;
 }
 
 export function SearchInput({ value, onChange, placeholder = 'بحث...' }) {

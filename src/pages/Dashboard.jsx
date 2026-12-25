@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../auth.jsx';
-import { api, useLiveEvent } from '../api.js';
+import { api, useRealtime } from '../api.js';
 import { Loading, Empty, ErrorBox, StatCard } from '../components/ui.jsx';
 import Icon from '../components/icons.jsx';
 import { GRADE_NAMES, classLabel, fmtNumber, fmtPercent } from '../utils.js';
@@ -263,7 +263,7 @@ export default function Dashboard() {
     load();
   }, [load, user?.id]);
 
-  useLiveEvent(['students', 'classes', 'exams', 'scores', 'attendance', 'assignments', 'announcements', 'teachers', 'users'], load);
+  useRealtime(['students', 'classes', 'exams', 'scores', 'attendance', 'assignments', 'announcements', 'teachers', 'users'], load);
 
   if (error) return <ErrorBox error={error} onRetry={load} />;
   if (!data) return <Loading />;
