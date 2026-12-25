@@ -1,120 +1,156 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { api, useLiveEvent } from '../api.js';
+import { api, useRealtime } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { Loading, Empty, ErrorBox, Modal, Field, Confirm, useToast } from '../components/ui.jsx';
-import Icon from '../components/icons.jsx';
-import { GRADES, GRADE_NAMES, STUDENT_STATUS, classLabel, fmtDate, randomCode } from '../utils.js';
+import { Loading, Empty, ErrorBox, Modal, Field, Confirm, useToast, PageHeader, Badge } from '../components/ui.jsx';
+import { GRADES, GRADE_NAMES, STUDENT_STATUS, STATUS_TONE, classLabel, gradeName, fmtDate, fmtDateTime, randomCode } from '../utils.js';
 
-const EMPTY_STUDENT = {
+const EMPTY = {
   full_name: '',
   student_number: '',
   password: '',
   grade: 1,
   class_id: '',
+  status: 'active',
   guardian_name: '',
+  guardian_relation: '',
   guardian_phone: '',
-  guardian_relation: 'الأب',
   birth_date: '',
   address: '',
   notes: '',
-  status: 'active',
 };
+
+const RELATIONS = ['الأب', 'الأم', 'الأخ', 'الأخت', 'الجد', 'العم', 'أخرى'];
 
 export default function Students() {
   const { user } = useAuth();
-  const toast = useToast();
   const isAdmin = user.role === 'admin';
-  const [rows, setRows] = useState(null);
+  const toast = useToast();
+
+  const [rows, setRows] = useState([]);
   const [classes, setClasses] = useState([]);
-  const [error, setError] = useState('');
-  const [filters, setFilters] = useState({ grade: '', class_id: '', status: '', search: '' });
-  const [modal, setModal] = useState(null); // {mode:'create'|'edit', data}
-  const [transfer, setTransfer] = useState(null); // student
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [q, setQ] = useState('');
+  const [grade, setGrade] = useState('');
+  const [classId, setClassId] = useState('');
+  const [status, setStatus] = useState('');
+
+  const [modal, setModal] = useState(null);
+  const [formError, setFormError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [transfer, setTransfer] = useState(null);
   const [transferTo, setTransferTo] = useState('');
+  const [transferReason, setTransferReason] = useState('');
+  const [pwdInfo, setPwdInfo] = useState(null);
   const [confirmDel, setConfirmDel] = useState(null);
   const [detail, setDetail] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const [formError, setFormError] = useState('');
 
   const load = useCallback(async () => {
     try {
-      const q = new URLSearchParams();
-      if (filters.grade) q.set('grade', filters.grade);
-      if (filters.class_id) q.set('class_id', filters.class_id);
-      if (filters.status) q.set('status', filters.status);
-      if (filters.search.trim()) q.set('search', filters.search.trim());
-      const [list, cls] = await Promise.all([api.get(`/students?${q.toString()}`), api.get('/classes')]);
-      setRows(list);
-      setClasses(cls);
-      setError('');
+      const [list, cls] = await Promise.all([api.get('/students'), api.get('/classes')]);
+      setRows(Array.isArray(list) ? list : []);
+      setClasses(Array.isArray(cls) ? cls : []);
+      setError(null);
     } catch (e) {
-      setError(e.message || 'تعذر تحميل الطلاب');
+      setError(e.message || 'تعذر تحميل البيانات');
+    } finally {
+      setLoading(false);
     }
-  }, [filters]);
+  }, []);
 
   useEffect(() => {
-    const t = setTimeout(load, filters.search ? 300 : 0);
-    return () => clearTimeout(t);
-  }, [load, filters.search]);
+    load();
+  }, [load]);
 
-  useLiveEvent(['students', 'classes', 'users'], load);
+  useRealtime(['students', 'classes', 'users'], load);
 
   const classOptions = useMemo(
-    () => classes.filter((c) => !filters.grade || c.grade === Number(filters.grade)),
-    [classes, filters.grade]
+    () => classes.filter((c) => !grade || c.grade === Number(grade)),
+    [classes, grade]
   );
+
+  const filtered = useMemo(() => {
+    const term = q.trim().toLowerCase();
+    return rows.filter((s) => {
+      if (grade && Number(s.grade) !== Number(grade)) return false;
+      if (classId && s.class_id !== classId) return false;
+      if (status && s.status !== status) return false;
+      if (!term) return true;
+      return [s.full_name, s.student_number, s.guardian_name, s.guardian_phone]
+        .some((v) => String(v || '').toLowerCase().includes(term));
+    });
+  }, [rows, q, grade, classId, status]);
 
   const openCreate = () => {
     setFormError('');
-    setModal({ mode: 'create', data: { ...EMPTY_STUDENT, student_number: randomCode(), password: randomCode(8), grade: filters.grade ? Number(filters.grade) : 1, class_id: filters.class_id || '' } });
+    setModal({
+      mode: 'create',
+      data: {
+        ...EMPTY,
+        student_number: randomCode(6),
+        password: randomCode(8),
+        grade: grade ? Number(grade) : 1,
+        class_id: classId || '',
+      },
+    });
   };
 
   const openEdit = (s) => {
     setFormError('');
     setModal({
       mode: 'edit',
+      id: s.id,
+      originalNumber: s.student_number,
       data: {
-        ...EMPTY_STUDENT,
-        ...s,
-        birth_date: s.birth_date || '',
+        ...EMPTY,
+        full_name: s.full_name || '',
+        student_number: s.student_number || '',
+        grade: Number(s.grade) || 1,
+        class_id: s.class_id || '',
+        status: s.status || 'active',
         guardian_name: s.guardian_name || '',
-        guardian_phone: s.guardian_phone || '',
         guardian_relation: s.guardian_relation || '',
+        guardian_phone: s.guardian_phone || '',
+        birth_date: s.birth_date ? String(s.birth_date).slice(0, 10) : '',
         address: s.address || '',
         notes: s.notes || '',
-        class_id: s.class_id || '',
       },
     });
   };
+
+  const setF = (key, value) => setModal((m) => ({ ...m, data: { ...m.data, [key]: value } }));
 
   const saveStudent = async () => {
     const d = modal.data;
     setFormError('');
     if (!d.full_name.trim()) return setFormError('اسم الطالب مطلوب');
     if (!String(d.student_number).trim()) return setFormError('رقم الطالب مطلوب');
-    if (modal.mode === 'create' && (!d.password || d.password.length < 6)) return setFormError('كلمة المرور يجب أن لا تقل عن 6 أحرف');
+    if (modal.mode === 'create' && (!d.password || d.password.length < 6)) {
+      return setFormError('كلمة المرور يجب أن لا تقل عن 6 أحرف');
+    }
+    if (d.birth_date && !/^\d{4}-\d{2}-\d{2}$/.test(d.birth_date)) return setFormError('تاريخ الميلاد غير صحيح');
     setBusy(true);
     try {
-      const payload = {
+      const base = {
         full_name: d.full_name.trim(),
-        student_number: String(d.student_number).trim(),
         grade: Number(d.grade),
         class_id: d.class_id || null,
-        guardian_name: d.guardian_name,
-        guardian_phone: d.guardian_phone,
-        guardian_relation: d.guardian_relation,
+        guardian_name: d.guardian_name.trim(),
+        guardian_relation: d.guardian_relation.trim(),
+        guardian_phone: d.guardian_phone.trim(),
         birth_date: d.birth_date || null,
-        address: d.address,
-        notes: d.notes,
-        status: d.status,
+        address: d.address.trim(),
+        notes: d.notes.trim(),
       };
+      const num = String(d.student_number).trim();
       if (modal.mode === 'create') {
-        payload.password = d.password;
-        await api.post('/students', payload);
-        toast('تم إنشاء حساب الطالب بنجاح');
+        await api.post('/students', { ...base, student_number: num, password: d.password });
+        toast.success('تم إنشاء حساب الطالب بنجاح');
+        setPwdInfo({ name: d.full_name.trim(), number: num, password: d.password, title: 'بيانات دخول الطالب الجديد' });
       } else {
-        await api.patch(`/students/${modal.id}`, payload);
-        toast('تم تحديث بيانات الطالب');
+        await api.patch(`/students/${modal.id}`, { ...base, status: d.status });
+        if (num !== modal.originalNumber) await api.post(`/students/${modal.id}/number`, { student_number: num });
+        toast.success('تم تحديث بيانات الطالب');
       }
       setModal(null);
       load();
@@ -128,26 +164,29 @@ export default function Students() {
   const resetPassword = async (s) => {
     setBusy(true);
     try {
-      const res = await api.post(`/students/${s.id}/password`, {});
-      toast(`تم تعيين كلمة مرور جديدة للطالب: ${res.password}`);
+      const pwd = randomCode(8);
+      await api.post(`/students/${s.id}/password`, { password: pwd });
+      setPwdInfo({ name: s.full_name, number: s.student_number, password: pwd, title: 'كلمة المرور الجديدة' });
+      toast.success('تم تعيين كلمة مرور جديدة للطالب');
     } catch (e) {
-      toast(e.message || 'تعذر إعادة تعيين كلمة المرور', 'error');
+      toast.error(e.message || 'تعذر إعادة تعيين كلمة المرور');
     } finally {
       setBusy(false);
     }
   };
 
   const doTransfer = async () => {
-    if (!transferTo) return toast('اختر الفصل الجديد', 'error');
+    if (!transferTo) return toast.error('اختر الفصل الجديد');
     setBusy(true);
     try {
-      await api.post(`/students/${transfer.id}/transfer`, { to_class_id: transferTo });
-      toast('تم نقل الطالب إلى الفصل الجديد');
+      await api.post(`/students/${transfer.id}/transfer`, { to_class_id: transferTo, reason: transferReason.trim() });
+      toast.success('تم نقل الطالب إلى الفصل الجديد');
       setTransfer(null);
       setTransferTo('');
+      setTransferReason('');
       load();
     } catch (e) {
-      toast(e.message || 'تعذر نقل الطالب', 'error');
+      toast.error(e.message || 'تعذر نقل الطالب');
     } finally {
       setBusy(false);
     }
@@ -156,12 +195,12 @@ export default function Students() {
   const doDelete = async () => {
     setBusy(true);
     try {
-      await api.delete(`/students/${confirmDel.id}`);
-      toast('تم حذف الطالب وحسابه');
+      await api.del(`/students/${confirmDel.id}`);
+      toast.success('تم حذف الطالب وحسابه');
       setConfirmDel(null);
       load();
     } catch (e) {
-      toast(e.message || 'تعذر حذف الطالب', 'error');
+      toast.error(e.message || 'تعذر حذف الطالب');
     } finally {
       setBusy(false);
     }
@@ -171,170 +210,153 @@ export default function Students() {
     setBusy(true);
     try {
       await api.patch(`/students/${s.id}`, { active: !s.login_active });
-      toast(s.login_active ? 'تم إيقاف حساب الطالب' : 'تم تفعيل حساب الطالب');
+      toast.success(s.login_active ? 'تم إيقاف حساب الطالب' : 'تم تفعيل حساب الطالب');
       load();
     } catch (e) {
-      toast(e.message || 'تعذر تعديل حالة الحساب', 'error');
+      toast.error(e.message || 'تعذر تعديل حالة الحساب');
     } finally {
       setBusy(false);
     }
   };
 
   const showDetail = async (s) => {
-    setDetail({ student: s, loading: true });
+    setDetail({ student: s, transfers: [], loading: true });
     try {
       const d = await api.get(`/students/${s.id}`);
-      setDetail({ student: s, loading: false, ...d });
+      setDetail({ student: { ...s, ...d }, transfers: Array.isArray(d.transfers) ? d.transfers : [], loading: false });
     } catch (e) {
-      toast(e.message || 'تعذر جلب تفاصيل الطالب', 'error');
+      toast.error(e.message || 'تعذر جلب تفاصيل الطالب');
       setDetail(null);
     }
   };
 
+  const copyText = async (text) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success('تم النسخ');
+    } catch {
+      toast.info(text);
+    }
+  };
+
+  if (loading) return <Loading />;
   if (error) return <ErrorBox error={error} onRetry={load} />;
 
-  const modalClassOptions = modal
-    ? classes.filter((c) => c.grade === Number(modal.data.grade))
-    : [];
-  const transferOptions = transfer
-    ? classes.filter((c) => c.grade === transfer.grade && c.id !== transfer.class_id)
-    : [];
+  const modalClassOptions = modal ? classes.filter((c) => c.grade === Number(modal.data.grade)) : [];
+  const transferOptions = transfer ? classes.filter((c) => c.grade === transfer.grade && c.id !== transfer.class_id) : [];
 
   return (
     <>
-      <div className="page-header">
-        <div>
-          <h1>{isAdmin ? 'إدارة الطلاب' : 'طلاب فصولي'}</h1>
-          <p>
-            {isAdmin
-              ? 'إنشاء حسابات الطلاب بأرقام وكلمات مرور يدوية، وتعديل البيانات ونقل الطلاب بين الفصول.'
-              : 'قائمة طلاب الفصول المسندة إليك.'}
-          </p>
-        </div>
-        {isAdmin && (
-          <div className="page-actions">
-            <button className="btn btn-primary" onClick={openCreate}>
-              <Icon name="plus" size={17} /> إضافة طالب
+      <PageHeader
+        title={isAdmin ? 'إدارة الطلاب' : 'طلاب فصولي'}
+        subtitle={
+          isAdmin
+            ? 'إنشاء حسابات الطلاب بأرقام وكلمات مرور يدوية، وتعديل البيانات ونقل الطلاب بين الفصول.'
+            : 'قائمة طلاب الفصول المسندة إليك.'
+        }
+        actions={
+          isAdmin ? (
+            <button type="button" className="btn btn-primary" onClick={openCreate}>
+              + إضافة طالب
             </button>
-          </div>
-        )}
-      </div>
+          ) : null
+        }
+      />
 
       <div className="card">
-        <div className="card-body">
-          <div className="filters">
-            <div className="field">
-              <label>الصف</label>
-              <select value={filters.grade} onChange={(e) => setFilters({ ...filters, grade: e.target.value, class_id: '' })}>
-                <option value="">كل الصفوف</option>
-                {GRADES.map((g) => (
-                  <option key={g} value={g}>{GRADE_NAMES[g]}</option>
-                ))}
-              </select>
-            </div>
-            <div className="field">
-              <label>الفصل</label>
-              <select value={filters.class_id} onChange={(e) => setFilters({ ...filters, class_id: e.target.value })}>
-                <option value="">كل الفصول</option>
-                {classOptions.map((c) => (
-                  <option key={c.id} value={c.id}>{classLabel(c)}</option>
-                ))}
-              </select>
-            </div>
-            <div className="field">
-              <label>الحالة</label>
-              <select value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })}>
-                <option value="">الكل</option>
-                <option value="active">مستمر</option>
-                <option value="transferred">منقول</option>
-                <option value="withdrawn">منسحب</option>
-              </select>
-            </div>
-            <div className="field" style={{ flex: 2, minWidth: 200 }}>
-              <label>بحث</label>
-              <input value={filters.search} onChange={(e) => setFilters({ ...filters, search: e.target.value })} placeholder="الاسم أو الرقم أو ولي الأمر" />
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div className="card" style={{ marginTop: 16 }}>
         <div className="card-head">
-          <h2><Icon name="students" size={18} /> الطلاب</h2>
-          <span className="sub">{rows ? `${rows.length} طالب` : ''}</span>
+          <div className="filters">
+            <div className="search-field">
+              <input
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder="بحث بالاسم أو رقم الطالب أو ولي الأمر..."
+                aria-label="بحث"
+              />
+            </div>
+            <select value={grade} onChange={(e) => { setGrade(e.target.value); setClassId(''); }} aria-label="الصف">
+              <option value="">كل الصفوف</option>
+              {GRADES.map((g) => (
+                <option key={g} value={g}>{GRADE_NAMES[g]}</option>
+              ))}
+            </select>
+            <select value={classId} onChange={(e) => setClassId(e.target.value)} aria-label="الفصل">
+              <option value="">كل الفصول</option>
+              {classOptions.map((c) => (
+                <option key={c.id} value={c.id}>{classLabel(c)}</option>
+              ))}
+            </select>
+            <select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="الحالة">
+              <option value="">كل الحالات</option>
+              {Object.entries(STUDENT_STATUS).map(([k, v]) => (
+                <option key={k} value={k}>{v}</option>
+              ))}
+            </select>
+          </div>
+          <span className="badge badge-neutral">العدد: {filtered.length}</span>
         </div>
+
         <div className="card-body flush">
-          {!rows ? (
-            <Loading />
-          ) : rows.length === 0 ? (
+          {filtered.length === 0 ? (
             <Empty
               title="لا يوجد طلاب"
-              text={isAdmin ? 'ابدأ بإضافة أول طالب وتحديد رقمه وكلمة مروره.' : 'لم يتم تسجيل طلاب في فصولك بعد.'}
-              icon="students"
+              text={isAdmin ? 'أضف أول طالب من زر «إضافة طالب» أو عدّل عوامل التصفية.' : 'لا يوجد طلاب في فصولك حالياً.'}
             />
           ) : (
             <div className="table-wrap">
-              <table>
+              <table className="table">
                 <thead>
                   <tr>
-                    <th>اسم الطالب</th>
+                    <th>الطالب</th>
                     <th>رقم الطالب</th>
                     <th>الصف</th>
                     <th>الفصل</th>
                     <th>ولي الأمر</th>
                     <th>الحالة</th>
-                    <th>الدخول</th>
-                    <th>إجراءات</th>
+                    <th>الحساب</th>
+                    {isAdmin && <th>إجراءات</th>}
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map((s) => (
+                  {filtered.map((s) => (
                     <tr key={s.id}>
                       <td>
                         <div className="cell-main">{s.full_name}</div>
-                        <div className="cell-sub">{s.student_number}</div>
+                        {s.guardian_phone ? <div className="cell-sub">{s.guardian_phone}</div> : null}
                       </td>
-                      <td dir="ltr" className="num">{s.student_number}</td>
-                      <td>{GRADE_NAMES[s.grade] || s.grade}</td>
-                      <td>{s.class ? classLabel(s.class) : <span className="muted">غير مسجل</span>}</td>
+                      <td><span className="k mono">{s.student_number}</span></td>
+                      <td>{gradeName(s.grade)}</td>
+                      <td>{s.class ? `شعبة ${s.class.section}` : '—'}</td>
+                      <td>{s.guardian_name || '—'}</td>
                       <td>
-                        {s.guardian_name || <span className="muted">—</span>}
-                        {s.guardian_phone ? <div className="cell-sub" dir="ltr">{s.guardian_phone}</div> : null}
-                      </td>
-                      <td>
-                        <span className={`badge ${s.status === 'active' ? 'badge-green' : s.status === 'transferred' ? 'badge-blue' : 'badge-gray'}`}>
-                          {STUDENT_STATUS[s.status] || s.status}
-                        </span>
+                        <Badge tone={STATUS_TONE[s.status] || 'neutral'}>{STUDENT_STATUS[s.status] || s.status}</Badge>
                       </td>
                       <td>
-                        <span className={`badge ${s.login_active ? 'badge-green' : 'badge-red'}`}>
-                          {s.login_active ? 'مفعّل' : 'موقوف'}
-                        </span>
+                        <Badge tone={s.login_active ? 'green' : 'red'}>{s.login_active ? 'مفعّل' : 'موقوف'}</Badge>
                       </td>
-                      <td className="actions-cell">
-                        <button className="btn btn-ghost btn-sm" onClick={() => showDetail(s)} title="ملف الطالب">
-                          <Icon name="profile" size={16} /> الملف
-                        </button>
-                        {isAdmin && (
-                          <>
-                            <button className="btn btn-ghost btn-sm" onClick={() => openEdit(s)} title="تعديل">
-                              <Icon name="edit" size={16} />
-                            </button>
-                            <button className="btn btn-ghost btn-sm" onClick={() => resetPassword(s)} disabled={busy} title="إعادة تعيين كلمة المرور">
-                              <Icon name="key" size={16} />
-                            </button>
-                            <button className="btn btn-ghost btn-sm" onClick={() => { setTransfer(s); setTransferTo(''); }} title="نقل لفصل آخر">
-                              <Icon name="transfer" size={16} />
-                            </button>
-                            <button className="btn btn-ghost btn-sm" onClick={() => toggleActive(s)} disabled={busy} title={s.login_active ? 'إيقاف الحساب' : 'تفعيل الحساب'}>
-                              <Icon name="lock" size={16} />
-                            </button>
-                            <button className="btn btn-ghost btn-sm" onClick={() => setConfirmDel(s)} title="حذف">
-                              <Icon name="trash" size={16} />
-                            </button>
-                          </>
-                        )}
-                      </td>
+                      {isAdmin && (
+                        <td className="actions-cell">
+                          <button type="button" className="btn btn-sm btn-ghost" onClick={() => showDetail(s)}>عرض</button>
+                          <button type="button" className="btn btn-sm btn-ghost" onClick={() => openEdit(s)}>تعديل</button>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-ghost"
+                            disabled={busy}
+                            onClick={() => { setTransfer(s); setTransferTo(''); setTransferReason(''); }}
+                          >
+                            نقل
+                          </button>
+                          <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => resetPassword(s)}>
+                            كلمة المرور
+                          </button>
+                          <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => toggleActive(s)}>
+                            {s.login_active ? 'إيقاف الحساب' : 'تفعيل الحساب'}
+                          </button>
+                          <button type="button" className="btn btn-sm btn-danger" disabled={busy} onClick={() => setConfirmDel(s)}>
+                            حذف
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -346,183 +368,202 @@ export default function Students() {
 
       {modal && (
         <Modal
+          open
+          size="lg"
           title={modal.mode === 'create' ? 'إضافة طالب جديد' : 'تعديل بيانات الطالب'}
-          onClose={() => setModal(null)}
-          wide
+          onClose={() => !busy && setModal(null)}
           footer={
             <>
-              <button className="btn btn-ghost" onClick={() => setModal(null)} disabled={busy}>إلغاء</button>
-              <button className="btn btn-primary" onClick={saveStudent} disabled={busy}>
+              <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setModal(null)}>إلغاء</button>
+              <button type="button" className="btn btn-primary" disabled={busy} onClick={saveStudent}>
                 {busy ? 'جارٍ الحفظ...' : 'حفظ'}
               </button>
             </>
           }
         >
+          {formError && <div className="alert alert-danger">{formError}</div>}
           <div className="form-grid">
-            <Field label="اسم الطالب الكامل" required className="full">
-              <input value={modal.data.full_name} onChange={(e) => setModal({ ...modal, data: { ...modal.data, full_name: e.target.value } })} />
+            <Field label="اسم الطالب" required>
+              <input value={modal.data.full_name} onChange={(e) => setF('full_name', e.target.value)} placeholder="الاسم الرباعي" />
             </Field>
-            <Field label="رقم الطالب (يُستخدم للدخول)" required hint="يتكون من 3 أحرف على الأقل، أرقام أو حروف إنجليزية">
-              <input dir="ltr" value={modal.data.student_number} onChange={(e) => setModal({ ...modal, data: { ...modal.data, student_number: e.target.value } })} />
+            <Field label="رقم الطالب (اسم الدخول)" required hint="يُستخدم مع كلمة المرور لتسجيل الدخول">
+              <input value={modal.data.student_number} onChange={(e) => setF('student_number', e.target.value)} />
             </Field>
-            {modal.mode === 'create' ? (
+            {modal.mode === 'create' && (
               <Field label="كلمة المرور" required hint="6 أحرف على الأقل">
-                <input dir="ltr" value={modal.data.password} onChange={(e) => setModal({ ...modal, data: { ...modal.data, password: e.target.value } })} />
-              </Field>
-            ) : (
-              <Field label="الحالة">
-                <select value={modal.data.status} onChange={(e) => setModal({ ...modal, data: { ...modal.data, status: e.target.value } })}>
-                  <option value="active">مستمر</option>
-                  <option value="transferred">منقول</option>
-                  <option value="withdrawn">منسحب</option>
-                </select>
+                <input dir="ltr" value={modal.data.password} onChange={(e) => setF('password', e.target.value)} />
               </Field>
             )}
             <Field label="الصف الدراسي" required>
-              <select
-                value={modal.data.grade}
-                onChange={(e) => setModal({ ...modal, data: { ...modal.data, grade: Number(e.target.value), class_id: '' } })}
-              >
+              <select value={modal.data.grade} onChange={(e) => setF('grade', Number(e.target.value))}>
                 {GRADES.map((g) => (
                   <option key={g} value={g}>{GRADE_NAMES[g]}</option>
                 ))}
               </select>
             </Field>
-            <Field label="الفصل" hint={modal.data.grade <= 6 ? 'من الأول إلى السادس الابتدائي — ليس شرطاً' : 'اختر الفصل الدراسي'}>
-              <select
-                value={modal.data.class_id || ''}
-                onChange={(e) => setModal({ ...modal, data: { ...modal.data, class_id: e.target.value } })}
-              >
+            <Field label="الفصل">
+              <select value={modal.data.class_id || ''} onChange={(e) => setF('class_id', e.target.value)}>
                 <option value="">بدون فصل</option>
                 {modalClassOptions.map((c) => (
                   <option key={c.id} value={c.id}>{classLabel(c)}</option>
                 ))}
               </select>
             </Field>
+            {modal.mode === 'edit' && (
+              <Field label="حالة الطالب">
+                <select value={modal.data.status} onChange={(e) => setF('status', e.target.value)}>
+                  {Object.entries(STUDENT_STATUS).map(([k, v]) => (
+                    <option key={k} value={k}>{v}</option>
+                  ))}
+                </select>
+              </Field>
+            )}
             <Field label="اسم ولي الأمر">
-              <input value={modal.data.guardian_name} onChange={(e) => setModal({ ...modal, data: { ...modal.data, guardian_name: e.target.value } })} />
+              <input value={modal.data.guardian_name} onChange={(e) => setF('guardian_name', e.target.value)} />
             </Field>
             <Field label="صلة القرابة">
-              <select value={modal.data.guardian_relation} onChange={(e) => setModal({ ...modal, data: { ...modal.data, guardian_relation: e.target.value } })}>
-                <option value="الأب">الأب</option>
-                <option value="الوالد">الوالد</option>
-                <option value="الأم">الأم</option>
-                <option value="الأخ">الأخ</option>
-                <option value="الجد">الجد</option>
-                <option value="أخرى">أخرى</option>
+              <select value={modal.data.guardian_relation} onChange={(e) => setF('guardian_relation', e.target.value)}>
+                <option value="">اختر</option>
+                {RELATIONS.map((r) => (
+                  <option key={r} value={r}>{r}</option>
+                ))}
               </select>
             </Field>
             <Field label="هاتف ولي الأمر">
-              <input dir="ltr" value={modal.data.guardian_phone} onChange={(e) => setModal({ ...modal, data: { ...modal.data, guardian_phone: e.target.value } })} />
+              <input dir="ltr" value={modal.data.guardian_phone} onChange={(e) => setF('guardian_phone', e.target.value)} />
             </Field>
             <Field label="تاريخ الميلاد">
-              <input type="date" value={modal.data.birth_date} onChange={(e) => setModal({ ...modal, data: { ...modal.data, birth_date: e.target.value } })} />
+              <input type="date" value={modal.data.birth_date} onChange={(e) => setF('birth_date', e.target.value)} />
             </Field>
             <Field label="العنوان" className="full">
-              <input value={modal.data.address} onChange={(e) => setModal({ ...modal, data: { ...modal.data, address: e.target.value } })} />
+              <input value={modal.data.address} onChange={(e) => setF('address', e.target.value)} />
             </Field>
             <Field label="ملاحظات" className="full">
-              <textarea rows={2} value={modal.data.notes} onChange={(e) => setModal({ ...modal, data: { ...modal.data, notes: e.target.value } })} />
+              <textarea rows={2} value={modal.data.notes} onChange={(e) => setF('notes', e.target.value)} />
             </Field>
           </div>
-          {modal.mode === 'edit' && modal.data.login_active === false && (
-            <div className="alert alert-warn">حساب الدخول لهذا الطالب موقوف. يمكنك تفعيله من قائمة الطلاب.</div>
-          )}
-          {formError && <ErrorBox error={formError} />}
         </Modal>
       )}
 
       {transfer && (
         <Modal
-          title="نقل الطالب إلى فصل آخر"
-          onClose={() => setTransfer(null)}
+          open
+          title="نقل الطالب بين الفصول"
+          onClose={() => !busy && setTransfer(null)}
           footer={
             <>
-              <button className="btn btn-ghost" onClick={() => setTransfer(null)} disabled={busy}>إلغاء</button>
-              <button className="btn btn-primary" onClick={doTransfer} disabled={busy || !transferTo}>
+              <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setTransfer(null)}>إلغاء</button>
+              <button type="button" className="btn btn-primary" disabled={busy} onClick={doTransfer}>
                 {busy ? 'جارٍ النقل...' : 'تأكيد النقل'}
               </button>
             </>
           }
         >
-          <p>
-            الطالب: <strong>{transfer.full_name}</strong> — الصف: <strong>{GRADE_NAMES[transfer.grade]}</strong>
-            <br />
-            الفصل الحالي: <strong>{transfer.class ? classLabel(transfer.class) : 'بدون فصل'}</strong>
-          </p>
-          <Field label="الفصل الجديد" required hint="التنقل متاح بين فصول الصف نفسه">
-            <select value={transferTo} onChange={(e) => setTransferTo(e.target.value)}>
-              <option value="">اختر الفصل</option>
-              {transferOptions.map((c) => (
-                <option key={c.id} value={c.id}>{classLabel(c)} ({c.students_count} طالب)</option>
-              ))}
-            </select>
-          </Field>
-          {transferOptions.length === 0 && (
-            <div className="alert alert-info">لا يوجد فصول أخرى في هذا الصف. أضف فصلاً جديداً من صفحة الفصول أولاً.</div>
+          <div className="alert alert-info">
+            الطالب: <strong>{transfer.full_name}</strong> — الصف: <strong>{gradeName(transfer.grade)}</strong> — الفصل الحالي:{' '}
+            <strong>{transfer.class ? `شعبة ${transfer.class.section}` : 'بدون فصل'}</strong>
+          </div>
+          {transferOptions.length === 0 ? (
+            <div className="alert alert-warn">لا توجد فصول أخرى متاحة في نفس الصف الدراسي. أنشئ فصلاً جديداً أولاً من صفحة الفصول.</div>
+          ) : (
+            <div className="form-grid">
+              <Field label="الفصل الجديد" required>
+                <select value={transferTo} onChange={(e) => setTransferTo(e.target.value)}>
+                  <option value="">اختر الفصل</option>
+                  {transferOptions.map((c) => (
+                    <option key={c.id} value={c.id}>{classLabel(c)}</option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="سبب النقل" className="full">
+                <textarea rows={2} value={transferReason} onChange={(e) => setTransferReason(e.target.value)} placeholder="اختياري" />
+              </Field>
+            </div>
           )}
         </Modal>
       )}
 
-      {confirmDel && (
-        <Confirm
-          title="حذف الطالب"
-          message={`هل أنت متأكد من حذف الطالب "${confirmDel.full_name}" وحساب الدخول الخاص به؟ سيُحذف سجل الحضور والدرجات المرتبط به ولا يمكن التراجع.`}
-          confirmText="حذف نهائياً"
-          danger
-          busy={busy}
-          onCancel={() => setConfirmDel(null)}
-          onConfirm={doDelete}
-        />
+      {pwdInfo && (
+        <Modal
+          open
+          size="sm"
+          title={pwdInfo.title}
+          onClose={() => setPwdInfo(null)}
+          footer={<button type="button" className="btn btn-primary btn-block" onClick={() => setPwdInfo(null)}>تم</button>}
+        >
+          <p className="muted small">سلّم هذه البيانات للطالب. لا يمكن عرض كلمة المرور مرة أخرى بعد الإغلاق.</p>
+          <div className="kv">
+            <div className="kv-item"><span className="k">الاسم</span><span className="v">{pwdInfo.name}</span></div>
+            <div className="kv-item"><span className="k">رقم الطالب</span><span className="v mono">{pwdInfo.number}</span></div>
+            <div className="kv-item"><span className="k">كلمة المرور</span><span className="v mono">{pwdInfo.password}</span></div>
+          </div>
+          <div className="code-block" dir="ltr">{pwdInfo.number} / {pwdInfo.password}</div>
+          <button type="button" className="btn btn-ghost btn-block" onClick={() => copyText(`${pwdInfo.number} / ${pwdInfo.password}`)}>
+            نسخ البيانات
+          </button>
+        </Modal>
       )}
 
       {detail && (
-        <Modal
-          title="ملف الطالب"
-          onClose={() => setDetail(null)}
-          wide
-          footer={<button className="btn btn-ghost" onClick={() => setDetail(null)}>إغلاق</button>}
-        >
-          <div className="kv">
-            <div className="kv-item"><span>الاسم</span><strong>{detail.student.full_name}</strong></div>
-            <div className="kv-item"><span>رقم الطالب</span><strong dir="ltr">{detail.student.student_number}</strong></div>
-            <div className="kv-item"><span>الصف</span><strong>{GRADE_NAMES[detail.student.grade]}</strong></div>
-            <div className="kv-item"><span>الفصل</span><strong>{detail.student.class ? classLabel(detail.student.class) : 'بدون فصل'}</strong></div>
-            <div className="kv-item"><span>ولي الأمر</span><strong>{detail.student.guardian_name || '—'}</strong></div>
-            <div className="kv-item"><span>الهاتف</span><strong dir="ltr">{detail.student.guardian_phone || '—'}</strong></div>
-            <div className="kv-item"><span>الحالة</span><strong>{STUDENT_STATUS[detail.student.status] || detail.student.status}</strong></div>
-            <div className="kv-item"><span>تاريخ التسجيل</span><strong>{fmtDate(detail.student.created_at)}</strong></div>
-          </div>
+        <Modal open size="lg" title={`ملف الطالب: ${detail.student.full_name}`} onClose={() => setDetail(null)}>
           {detail.loading ? (
-            <Loading label="جارٍ تحميل سجل النقل..." />
+            <Loading label="جارٍ تحميل الملف..." />
           ) : (
             <>
-              <h3 style={{ margin: '16px 0 8px', fontSize: 15 }}>سجل التنقلات بين الفصول</h3>
-              {detail.transfers && detail.transfers.length > 0 ? (
+              <div className="kv">
+                <div className="kv-item"><span className="k">رقم الطالب</span><span className="v mono">{detail.student.student_number}</span></div>
+                <div className="kv-item"><span className="k">الصف</span><span className="v">{gradeName(detail.student.grade)}</span></div>
+                <div className="kv-item"><span className="k">الفصل</span><span className="v">{detail.student.class ? classLabel(detail.student.class) : '—'}</span></div>
+                <div className="kv-item"><span className="k">الحالة</span><span className="v">{STUDENT_STATUS[detail.student.status] || detail.student.status}</span></div>
+                <div className="kv-item"><span className="k">ولي الأمر</span><span className="v">{detail.student.guardian_name || '—'}{detail.student.guardian_relation ? ` (${detail.student.guardian_relation})` : ''}</span></div>
+                <div className="kv-item"><span className="k">هاتف ولي الأمر</span><span className="v" dir="ltr">{detail.student.guardian_phone || '—'}</span></div>
+                <div className="kv-item"><span className="k">تاريخ الميلاد</span><span className="v">{detail.student.birth_date ? fmtDate(detail.student.birth_date) : '—'}</span></div>
+                <div className="kv-item"><span className="k">تاريخ التسجيل</span><span className="v">{detail.student.created_at ? fmtDate(detail.student.created_at) : '—'}</span></div>
+                <div className="kv-item"><span className="k">العنوان</span><span className="v">{detail.student.address || '—'}</span></div>
+                <div className="kv-item"><span className="k">ملاحظات</span><span className="v">{detail.student.notes || '—'}</span></div>
+              </div>
+              <h3 className="section-title">سجل النقل بين الفصول</h3>
+              {detail.transfers.length === 0 ? (
+                <div className="empty"><div className="empty-icon">•</div><div>لا توجد عمليات نقل مسجلة لهذا الطالب.</div></div>
+              ) : (
                 <div className="table-wrap">
-                  <table>
+                  <table className="table">
                     <thead>
-                      <tr><th>التاريخ</th><th>من فصل</th><th>إلى فصل</th><th>بواسطة</th></tr>
+                      <tr>
+                        <th>التاريخ</th>
+                        <th>من فصل</th>
+                        <th>إلى فصل</th>
+                        <th>السبب</th>
+                      </tr>
                     </thead>
                     <tbody>
                       {detail.transfers.map((t) => (
                         <tr key={t.id}>
-                          <td>{fmtDate(t.created_at)}</td>
-                          <td>{t.from_class ? classLabel(t.from_class) : 'بدون فصل'}</td>
-                          <td>{t.to_class ? classLabel(t.to_class) : 'بدون فصل'}</td>
-                          <td>{t.by_name || 'المدير'}</td>
+                          <td>{fmtDateTime(t.created_at || t.transferred_at || t.date)}</td>
+                          <td>{t.from_class ? classLabel(t.from_class) : (t.from_class_label || '—')}</td>
+                          <td>{t.to_class ? classLabel(t.to_class) : (t.to_class_label || '—')}</td>
+                          <td>{t.reason || '—'}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
-              ) : (
-                <p className="muted">لا توجد عمليات نقل سابقة.</p>
               )}
             </>
           )}
         </Modal>
       )}
+
+      <Confirm
+        open={!!confirmDel}
+        title="حذف الطالب"
+        message={confirmDel ? `سيتم حذف الطالب «${confirmDel.full_name}» وحساب الدخول والدرجات والحضور المرتبطة به نهائياً. هل أنت متأكد؟` : ''}
+        confirmText="حذف نهائي"
+        tone="danger"
+        busy={busy}
+        onCancel={() => !busy && setConfirmDel(null)}
+        onConfirm={doDelete}
+      />
     </>
   );
 }
