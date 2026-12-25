@@ -121,3 +121,32 @@ export function shortNumber(n) {
   if (n === null || n === undefined || Number.isNaN(Number(n))) return '—';
   return String(Math.round(Number(n) * 10) / 10);
 }
+
+export const fmtNumber = (n) => {
+  if (n === null || n === undefined || Number.isNaN(Number(n))) return '—';
+  return new Intl.NumberFormat('ar-SA-u-nu-latn').format(Number(n));
+};
+
+export const fmtPercent = (n) => {
+  if (n === null || n === undefined || Number.isNaN(Number(n))) return '—';
+  return `${Math.round(Number(n) * 10) / 10}%`;
+};
+
+// توليد كلمة مرور / رقم عشوائي قوي (أحرف كبيرة وصغيرة وأرقام)
+export function randomCode(length = 8) {
+  const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz';
+  const digits = '23456789';
+  const all = letters + digits;
+  const pick = (set) => set[Math.floor(Math.random() * set.length)];
+  const out = [pick(letters), pick('ABCDEFGHJKLMNPQRSTUVWXYZ'), pick(digits), pick(digits)];
+  while (out.length < length) out.push(pick(all));
+  // خلط عشوائي
+  for (let i = out.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out.join('');
+}
+
+export const STATUS_TONE = { active: 'green', transferred: 'blue', graduated: 'gold', suspended: 'red' };
+export const ATT_TONE = { present: 'green', absent: 'red', late: 'amber', excused: 'blue' };

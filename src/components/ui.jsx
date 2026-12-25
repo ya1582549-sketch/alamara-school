@@ -45,6 +45,43 @@ export function Badge({ tone = 'neutral', children }) {
   return <span className={`badge badge-${tone}`}>{children}</span>;
 }
 
+export function StatCard({ label, value, icon, hint, tone }) {
+  return (
+    <div className="stat">
+      <div className="stat-top">
+        <span className="stat-label">{label}</span>
+        {icon && (
+          <span className={`stat-icon ${tone ? `stat-${tone}` : ''}`}>
+            <Icon name={icon} size={20} />
+          </span>
+        )}
+      </div>
+      <div className="stat-num">{value}</div>
+      {hint && <div className="stat-hint">{hint}</div>}
+    </div>
+  );
+}
+
+export function SearchInput({ value, onChange, placeholder = 'بحث...' }) {
+  return (
+    <div className="search-box">
+      <Icon name="search" size={16} />
+      <input className="input" value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} aria-label={placeholder} />
+    </div>
+  );
+}
+
+const CANCEL_STYLE = { cancel: true };
+export function CheckToggle({ checked, onChange, label }) {
+  return (
+    <label className="checkbox-row">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <span>{label}</span>
+    </label>
+  );
+}
+export { CANCEL_STYLE };
+
 export function PageHeader({ title, subtitle, actions }) {
   return (
     <div className="page-header">
